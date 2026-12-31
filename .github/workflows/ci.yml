@@ -14,21 +14,53 @@ jobs:
         python-version: ["3.10", "3.11"]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch CityLearn and the two integration scenarios
+        uses: actions/checkout@v7
+        with:
+          repository: citylearn-project/CityLearn
+          ref: be5bbd41e8a82a46d346d1dc5829ef291c9e31b0
+          path: CityLearn
+          persist-credentials: false
+          sparse-checkout: |
+            citylearn
+            data/datasets/citylearn_challenge_2022_phase_all_plus_evs
+            data/datasets/citylearn_three_phase_dynamic_topology_demo
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "git+https://github.com/citylearn-project/CityLearn.git"
+          # The test helper locates data relative to the imported package.
+          python -m pip install -e ./CityLearn
           python -m pip install -e ".[dev]"
 
       - name: Lint with ruff
         run: ruff check src tests --select E,F,W --ignore E501
 
       - name: Run unit & CityLearn integration tests
-        run: pytest -q
+        env:
+          CITYLEARN_OFFLINE: "1"
+        run: |
+          # Missing schemas would silently bypass the dynamic topology assertions.
+          python - <<'PY'
+          from pathlib import Path
+          import citylearn
+
+          datasets = Path(citylearn.__file__).resolve().parents[1] / "data" / "datasets"
+          for name in (
+              "citylearn_challenge_2022_phase_all_plus_evs",
+              "citylearn_three_phase_dynamic_topology_demo",
+          ):
+              schema = datasets / name / "schema.json"
+              if not schema.is_file():
+                  raise FileNotFoundError(schema)
+          PY
+          python -m pytest -q
